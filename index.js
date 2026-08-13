@@ -1,7 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
 import express from "express";
-import fs from "fs";
 import path from "path";
 
 dotenv.config();
@@ -14,22 +13,17 @@ const ai = new GoogleGenAI({
 
 app.use(express.urlencoded({ extended: true }));
 
-const publicDir = path.join(process.cwd(), "public");
+app.use(express.static("public"));
 
-if (!fs.existsSync(publicDir)) {
-  fs.mkdirSync(publicDir);
-}
-
-app.use(express.static(publicDir));
-
-let prompt = "";
+let videoReady = false;
+let promptText = "";
 
 app.get("/", (req, res) => {
   res.send(`
     <!DOCTYPE html>
     <html>
     <head>
-      <title>Gemini Image Generator</title>
+      <title>Gemini Text to Video</title>
 
       <style>
         body {
@@ -54,8 +48,8 @@ app.get("/", (req, res) => {
           cursor: pointer;
         }
 
-        img {
-          max-width: 100%;
+        video {
+          width: 100%;
           margin-top: 20px;
           border-radius: 8px;
         }
@@ -64,38 +58,43 @@ app.get("/", (req, res) => {
 
     <body>
 
-      <h1>Generate Image with Gemini</h1>
+      <h1>Generate Video with Gemini</h1>
 
-      <form action="/generate-image" method="POST">
+      <form action="/generate-video" method="POST">
 
         <textarea
           name="prompt"
-          rows="4"
-          placeholder="A futuristic city at sunset..."
+          rows="5"
+          placeholder="A cinematic sunset over the mountains..."
           required
         ></textarea>
 
         <br>
 
         <button type="submit">
-          Generate Image
+          Generate Video
         </button>
 
       </form>
 
       ${
-        prompt
+        videoReady
           ? `
             <hr>
 
-            <h2>Generated Image</h2>
+            <h2>Generated Video</h2>
 
-            <p>${prompt}</p>
+            <p>
+              <strong>Prompt:</strong>
+              ${promptText}
+            </p>
 
-            <img
-              src="/generated-image.png?v=${Date.now()}"
-              alt="Generated image"
-            />
+            <video controls>
+              <source
+                src="/generated-video.mp4?v=${Date.now()}"
+                type="video/mp4"
+              />
+            </video>
           `
           : ""
       }
@@ -105,45 +104,59 @@ app.get("/", (req, res) => {
   `);
 });
 
-app.post("/generate-image", async (req, res) => {
+app.post("/generate-video", async (req, res) => {
   try {
-    prompt = req.body.prompt;
+    promptText = req.body.prompt;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.1-flash-image",
-      contents: prompt,
+    console.log("Generating video...");
+    console.log("Prompt:", promptText);
+
+    // Start video generation
+    let operation = await ai.models.generateVideos({
+      model: "veo-3.1-generate-preview",
+      prompt: promptText,
     });
 
-    const part = response.candidates[0].content.parts.find(
-      (part) => part.inlineData
-    );
+    // Video generation is asynchronous
+    while (!operation.done) {
+      console.log("Video is still generating...");
 
-    if (!part) {
-      throw new Error("No image returned");
+      await new Promise((resolve) =>
+        setTimeout(resolve, 10000)
+      );
+
+      operation = await ai.operations.getVideosOperation({
+        operation,
+      });
     }
 
-    const imageBuffer = Buffer.from(
-      part.inlineData.data,
-      "base64"
-    );
+    console.log("Video generated!");
 
-    fs.writeFileSync(
-      path.join(publicDir, "generated-image.png"),
-      imageBuffer
-    );
+    // Download generated video
+    await ai.files.download({
+      file: operation.response.generatedVideos[0].video,
+      downloadPath: path.join(
+        process.cwd(),
+        "public",
+        "generated-video.mp4"
+      ),
+    });
+
+    videoReady = true;
 
     res.redirect("/");
+
   } catch (error) {
-    console.error(error);
+    console.error("Video generation error:", error);
 
     res.status(500).send(`
-      <h2>Image generation failed</h2>
-      <p>${error.message}</p>
+      <h2>Video generation failed</h2>
+      <pre>${error.message}</pre>
       <a href="/">Go Back</a>
     `);
   }
 });
 
 app.listen(3000, () => {
-  console.log("http://localhost:3000");
+  console.log("Server running at http://localhost:3000");
 });
