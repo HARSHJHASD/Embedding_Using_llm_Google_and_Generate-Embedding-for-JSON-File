@@ -1,162 +1,96 @@
-import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
-import express from "express";
-import path from "path";
+import { GoogleGenAI } from "@google/genai";
 
 dotenv.config();
-
-const app = express();
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
 });
 
-app.use(express.urlencoded({ extended: true }));
+// ------------------------------------
+// 1. Generate embedding
+// ------------------------------------
+async function getEmbedding(text) {
+  const response = await ai.models.embedContent({
+    model: "gemini-embedding-001",
+    contents: text,
+  });
 
-app.use(express.static("public"));
+  return response.embeddings[0].values;
+}
 
-let videoReady = false;
-let promptText = "";
+// ------------------------------------
+// 2. Calculate Cosine Similarity
+// ------------------------------------
+function cosineSimilarity(vectorA, vectorB) {
+  let dotProduct = 0;
+  let magnitudeA = 0;
+  let magnitudeB = 0;
 
-app.get("/", (req, res) => {
-  res.send(`
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <title>Gemini Text to Video</title>
-
-      <style>
-        body {
-          font-family: Arial;
-          max-width: 800px;
-          margin: 40px auto;
-          padding: 20px;
-        }
-
-        textarea {
-          width: 100%;
-          padding: 10px;
-          box-sizing: border-box;
-        }
-
-        button {
-          margin-top: 10px;
-          padding: 10px 20px;
-          background: black;
-          color: white;
-          border: 0;
-          cursor: pointer;
-        }
-
-        video {
-          width: 100%;
-          margin-top: 20px;
-          border-radius: 8px;
-        }
-      </style>
-    </head>
-
-    <body>
-
-      <h1>Generate Video with Gemini</h1>
-
-      <form action="/generate-video" method="POST">
-
-        <textarea
-          name="prompt"
-          rows="5"
-          placeholder="A cinematic sunset over the mountains..."
-          required
-        ></textarea>
-
-        <br>
-
-        <button type="submit">
-          Generate Video
-        </button>
-
-      </form>
-
-      ${
-        videoReady
-          ? `
-            <hr>
-
-            <h2>Generated Video</h2>
-
-            <p>
-              <strong>Prompt:</strong>
-              ${promptText}
-            </p>
-
-            <video controls>
-              <source
-                src="/generated-video.mp4?v=${Date.now()}"
-                type="video/mp4"
-              />
-            </video>
-          `
-          : ""
-      }
-
-    </body>
-    </html>
-  `);
-});
-
-app.post("/generate-video", async (req, res) => {
-  try {
-    promptText = req.body.prompt;
-
-    console.log("Generating video...");
-    console.log("Prompt:", promptText);
-
-    // Start video generation
-    let operation = await ai.models.generateVideos({
-      model: "veo-3.1-generate-preview",
-      prompt: promptText,
-    });
-
-    // Video generation is asynchronous
-    while (!operation.done) {
-      console.log("Video is still generating...");
-
-      await new Promise((resolve) =>
-        setTimeout(resolve, 10000)
-      );
-
-      operation = await ai.operations.getVideosOperation({
-        operation,
-      });
-    }
-
-    console.log("Video generated!");
-
-    // Download generated video
-    await ai.files.download({
-      file: operation.response.generatedVideos[0].video,
-      downloadPath: path.join(
-        process.cwd(),
-        "public",
-        "generated-video.mp4"
-      ),
-    });
-
-    videoReady = true;
-
-    res.redirect("/");
-
-  } catch (error) {
-    console.error("Video generation error:", error);
-
-    res.status(500).send(`
-      <h2>Video generation failed</h2>
-      <pre>${error.message}</pre>
-      <a href="/">Go Back</a>
-    `);
+  for (let i = 0; i < vectorA.length; i++) {
+    dotProduct += vectorA[i] * vectorB[i];
+    magnitudeA += vectorA[i] * vectorA[i];
+    magnitudeB += vectorB[i] * vectorB[i];
   }
-});
 
-app.listen(3000, () => {
-  console.log("Server running at http://localhost:3000");
-});
+  magnitudeA = Math.sqrt(magnitudeA);
+  magnitudeB = Math.sqrt(magnitudeB);
+
+  return dotProduct / (magnitudeA * magnitudeB);
+}
+
+// ------------------------------------
+// 3. Compare two texts
+// ------------------------------------
+async function compareTexts(textA, textB) {
+  console.log("\n--------------------------------");
+  console.log(`Text A: ${textA}`);
+  console.log(`Text B: ${textB}`);
+  console.log("--------------------------------");
+
+  const embeddingA = await getEmbedding(textA);
+  const embeddingB = await getEmbedding(textB);
+
+  console.log("Embedding A length:", embeddingA.length);
+  console.log("Embedding B length:", embeddingB.length);
+
+  const similarity = cosineSimilarity(
+    embeddingA,
+    embeddingB
+  );
+
+  console.log("Cosine Similarity:", similarity);
+}
+
+// ------------------------------------
+// 4. Run examples
+// ------------------------------------
+async function main() {
+
+  await compareTexts(
+    "dog",
+    "puppy"
+  );
+
+  await compareTexts(
+    "dog",
+    "cat"
+  );
+
+  await compareTexts(
+    "dog",
+    "car"
+  );
+
+  await compareTexts(
+    "The food was delicious",
+    "The meal was amazing"
+  );
+
+  await compareTexts(
+    "The food was delicious",
+    "I bought a new laptop"
+  );
+}
+
+main();
